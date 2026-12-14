@@ -114,6 +114,48 @@ const SHUFFLE_ORDER_KEY = 'japanese_vocab_shuffle_order';
 let shuffleOrder = null;
 
 // ==========================================
+// 🎯 复习与排序设置 + 旧词重温状态
+// ==========================================
+const REVIEW_SETTINGS_KEY = 'japanese_vocab_review_settings';
+const DEFAULT_REVIEW_SETTINGS = {
+    shuffleMode: 'smart',
+    revisitEnabled: true,
+    revisitCount: 3
+};
+
+function normalizeReviewSettings(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const shuffleMode = src.shuffleMode === 'random' ? 'random' : 'smart';
+    const revisitEnabled = typeof src.revisitEnabled === 'boolean' ? src.revisitEnabled : true;
+    const parsedCount = Number(src.revisitCount);
+    const revisitCount = Number.isFinite(parsedCount)
+        ? Math.min(10, Math.max(1, Math.round(parsedCount)))
+        : 3;
+    return { shuffleMode, revisitEnabled, revisitCount };
+}
+
+function loadReviewSettings() {
+    try {
+        const raw = safeStorageGet(REVIEW_SETTINGS_KEY, null);
+        return normalizeReviewSettings(raw ? JSON.parse(raw) : null);
+    } catch (e) {
+        return { ...DEFAULT_REVIEW_SETTINGS };
+    }
+}
+
+function saveReviewSettings(next) {
+    reviewSettings = normalizeReviewSettings(next);
+    try {
+        localStorage.setItem(REVIEW_SETTINGS_KEY, JSON.stringify(reviewSettings));
+    } catch (e) {
+        // 隐私模式降级为仅本次会话有效
+    }
+}
+
+let reviewSettings = loadReviewSettings();
+let revisitRoundState = { notebook: null, entries: [] };
+
+// ==========================================
 // 🖐️ 卡片拖拽排序（仅在「选中了标签」时启用）
 // 设计要点：
 //  ① 拖拽门槛：只有 activeTagFilters.length > 0 才算"被筛选"，才给卡片装手柄。
@@ -166,6 +208,79 @@ function persistShuffleOrder() {
     }
 }
 
+function getCardLastSeenTime(card) {
+    return card ? (card.lastViewedAt || card.masteredAt || 0) : 0;
+}
+
+function touchCardLastViewed(cardId, notebookName) {
+    if (!cardId) return;
+    const book = notebooks[notebookName || activeNotebook];
+    if (!Array.isArray(book)) return;
+    const card = book.find(c => c.id === cardId);
+    if (!card) return;
+    card.lastViewedAt = Date.now();
+    saveData();
+}
+
+function generateSmartShuffleOrder() {
+    const now = Date.now();
+    const entries = [];
+    Object.values(notebooks).forEach(cards => {
+        (cards || []).forEach(card => {
+            if (!card || !card.id) return;
+            const daysSince = Math.max(0, (now - getCardLastSeenTime(card)) / 86400000);
+            const score = Math.log1p(Math.min(daysSince, 365)) + Math.random() * 2.5;
+            entries.push({ id: card.id, score });
+        });
+    });
+    entries.sort((a, b) => b.score - a.score);
+    return entries.map(e => e.id);
+}
+
+function generateShuffleOrder() {
+    if (reviewSettings.shuffleMode === 'random') {
+        return fisherYatesShuffle(getAllCardIds());
+    }
+    return generateSmartShuffleOrder();
+}
+
+function refreshRevisitSelection(notebookName = activeNotebook) {
+    if (!reviewSettings.revisitEnabled) {
+        revisitRoundState = { notebook: notebookName, entries: [] };
+        return;
+    }
+    const list = notebooks[notebookName] || [];
+    const masteredCards = list.filter(c => c && c.mastered === true);
+    if (masteredCards.length === 0) {
+        revisitRoundState = { notebook: notebookName, entries: [] };
+        return;
+    }
+
+    masteredCards.sort((a, b) => getCardLastSeenTime(a) - getCardLastSeenTime(b));
+    const count = reviewSettings.revisitCount;
+    const pool = masteredCards.slice(0, Math.max(count * 3, 10));
+    const picked = fisherYatesShuffle(pool.slice()).slice(0, count);
+
+    const reviewCount = list.filter(c => c && !c.mastered).length;
+    const maxWindow = Math.min(20, reviewCount);
+    const allSlots = [];
+    for (let i = 0; i <= maxWindow; i++) allSlots.push(i);
+    const chosenSlots = fisherYatesShuffle(allSlots).slice(0, Math.min(picked.length, allSlots.length)).sort((a, b) => a - b);
+
+    revisitRoundState = {
+        notebook: notebookName,
+        entries: picked.map((card, idx) => ({
+            id: card.id,
+            pos: idx < chosenSlots.length ? chosenSlots[idx] : maxWindow + 1
+        }))
+    };
+}
+
+function removeRevisitCard(cardId) {
+    if (!cardId || !revisitRoundState.entries.length) return;
+    revisitRoundState.entries = revisitRoundState.entries.filter(entry => entry.id !== cardId);
+}
+
 // 读取/初始化顺序表。首次使用（本地没有记录）时生成一副新牌并落盘。
 function ensureShuffleOrder() {
     if (shuffleOrder) return shuffleOrder;
@@ -183,9 +298,9 @@ function ensureShuffleOrder() {
         // 剔除已删除的卡留下的无效 id；新卡故意不补进顺序表（补了就不叫置顶了）
         const alive = new Set(allIds);
         shuffleOrder = saved.filter(id => alive.has(id));
-        if (shuffleOrder.length === 0) shuffleOrder = fisherYatesShuffle(allIds.slice());
+        if (shuffleOrder.length === 0) shuffleOrder = generateShuffleOrder();
     } else {
-        shuffleOrder = fisherYatesShuffle(allIds.slice());
+        shuffleOrder = generateShuffleOrder();
     }
 
     persistShuffleOrder();
@@ -195,8 +310,9 @@ function ensureShuffleOrder() {
 // 重新洗牌：把当前全部卡片（含之前置顶的新卡）重新打乱并落盘
 function reshuffleDisplay() {
     resetFlippedCards();
-    shuffleOrder = fisherYatesShuffle(getAllCardIds());
+    shuffleOrder = generateShuffleOrder();
     persistShuffleOrder();
+    refreshRevisitSelection(activeNotebook);
     manualCardOrder = false; // 重洗即放弃手动排的顺序，两套顺序不打架
     visibleCardLimit = cardsPerBatch;
     renderCards();
@@ -343,6 +459,8 @@ function loadData() {
     if (savedToken) document.getElementById('gist-token').value = savedToken;
     if (savedGistId) document.getElementById('gist-id').value = savedGistId;
 
+    reviewSettings = loadReviewSettings();
+    refreshRevisitSelection(activeNotebook);
     renderNotebookMenu();
     renderCards();
     return true;
@@ -1206,6 +1324,7 @@ window.switchNotebook = function(name) {
     activeNotebook = name;
     activeTagFilters = [];
     saveData();
+    refreshRevisitSelection(activeNotebook);
     renderNotebookMenu();
     renderCards();
     scheduleManualDuplicateCheck();
@@ -1245,6 +1364,7 @@ window.submitNewNotebook = function() {
     activeNotebook = newName;
     saveData();
     closeNewNotebookModal();
+    refreshRevisitSelection(activeNotebook);
     renderNotebookMenu();
     renderCards();
     showToast(`单词本【${newName}】创建成功！`);
@@ -1296,6 +1416,7 @@ window.submitRenameNotebook = function() {
     delete notebooks[oldName];
 
     if (activeNotebook === oldName) activeNotebook = newName;
+    if (revisitRoundState.notebook === oldName) revisitRoundState.notebook = newName;
 
     saveData();
     closeRenameNotebookModal();
@@ -1333,6 +1454,7 @@ window.submitDeleteNotebook = function() {
 
     saveData();
     closeDeleteNotebookConfirm();
+    refreshRevisitSelection(activeNotebook);
     renderNotebookMenu();
     renderCards();
     showToast(`已永久删除单词本【${toDelete}】`);
@@ -1347,7 +1469,10 @@ window.toggleListExpand = function(element) {
     if (opening) {
         expandedSection.classList.remove('hidden');
         arrowIcon.classList.add('rotate-180');
-        if (id) expandedCardIds.add(id);
+        if (id) {
+            expandedCardIds.add(id);
+            touchCardLastViewed(id, element.dataset.sourceNotebook || activeNotebook);
+        }
     } else {
         expandedSection.classList.add('hidden');
         arrowIcon.classList.remove('rotate-180');
@@ -1493,6 +1618,30 @@ function getDisplayedCards() {
         filteredList.forEach(item => (rank.has(item.id) ? settledCards : freshCards).push(item));
         settledCards.sort((a, b) => rank.get(a.id) - rank.get(b.id));
         filteredList = freshCards.concat(settledCards);
+    }
+
+    // 仅在「复习中」且无搜索、无标签筛选时，按当前轮次抽取结果穿插已掌握旧词（重温）
+    const shouldInjectRevisit = cardFilter === "review"
+        && reviewSettings.revisitEnabled
+        && activeTagFilters.length === 0
+        && searchTerms.length === 0;
+
+    if (shouldInjectRevisit) {
+        if (revisitRoundState.notebook !== activeNotebook) {
+            refreshRevisitSelection(activeNotebook);
+        }
+        if (revisitRoundState.entries.length > 0) {
+            const masteredMap = new Map();
+            (notebooks[activeNotebook] || []).forEach(card => {
+                if (card && card.mastered === true) masteredMap.set(card.id, card);
+            });
+            revisitRoundState.entries.forEach(entry => {
+                const card = masteredMap.get(entry.id);
+                if (!card) return;
+                const insertAt = Math.max(0, Math.min(entry.pos, filteredList.length));
+                filteredList.splice(insertAt, 0, { ...card, sourceNotebook: activeNotebook });
+            });
+        }
     }
 
     return { filteredList, isGlobalSearch, isGlobalScope };
@@ -1954,6 +2103,13 @@ function buildCardHtml(item, isGlobalScope) {
             ? `<span class="px-1.5 py-0.5 rounded-md bg-stone-100 dark:bg-stone-700/60 text-stone-500 dark:text-stone-300 font-medium" style="font-size: var(--fs-tiny);">${safeNotebook} · ${item.mastered ? '已掌握' : '复习中'}</span>`
             : '';
         const notebookBadgeBackHtml = isGlobalScope ? '' : notebookBadgeHtml;
+        const isRevisitCard = cardFilter === "review" && item.mastered === true;
+        const revisitBadgeHtml = isRevisitCard
+            ? `<span class="px-1.5 py-0.5 rounded-md bg-emerald-800/[0.1] dark:bg-emerald-400/[0.12] text-emerald-800 dark:text-emerald-400 font-semibold shrink-0" style="font-size: var(--fs-tiny);" title="已掌握旧词重温：记得可直接略过，忘了请点右上角移回复习中">重温</span>`
+            : '';
+        const revisitBadgeListHtml = isRevisitCard
+            ? `<span class="px-1.5 py-0.5 rounded bg-emerald-800/[0.1] dark:bg-emerald-400/[0.12] text-emerald-800 dark:text-emerald-400 text-[10px] font-semibold shrink-0" title="已掌握旧词重温：记得可直接略过，忘了请点右侧移回复习中">重温</span>`
+            : '';
 
         const masterButtonHtml = `
             <button onclick="handleCardMasterButton(event, this)" class="${item.mastered ? 'text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 bg-emerald-50 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/60' : 'text-stone-300 dark:text-stone-600 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/30'} rounded-lg transition duration-150 shrink-0 flex items-center justify-center active:scale-75" style="padding: calc(0.375rem * var(--card-scale, 1.0));" title="${item.mastered ? '移回复习中' : '标记为已掌握'}">
@@ -1983,6 +2139,7 @@ function buildCardHtml(item, isGlobalScope) {
                             <div class="flex justify-between items-center w-full shrink-0" style="margin-bottom: var(--spacing-gap);">
                                 <div class="flex items-center gap-1.5 min-w-0">
                                     <span class="tracking-widest text-emerald-800/50 dark:text-emerald-400/60 font-mono font-bold" style="font-size: var(--fs-tiny);">FRONT</span>
+                                    ${revisitBadgeHtml}
                                     ${notebookBadgeHtml}
                                 </div>
                                 <div class="flex items-center space-x-1">
@@ -2008,6 +2165,7 @@ function buildCardHtml(item, isGlobalScope) {
                                     <span class="tracking-widest text-emerald-800/50 dark:text-emerald-400/60 font-mono font-bold flex items-center" style="font-size: var(--fs-tiny);">
                                         BACK
                                     </span>
+                                    ${revisitBadgeHtml}
                                     ${notebookBadgeBackHtml}
                                 </div>
                                 ${tagsHtml ? `<div class="tag-strip-inline flex-1 min-w-0 mx-1.5 overflow-hidden flex flex-nowrap items-center pointer-events-none">${tagsHtml}</div>` : ''}
@@ -2046,6 +2204,7 @@ function buildCardHtml(item, isGlobalScope) {
                         <div class="flex items-center flex-1 min-w-0 flex-wrap gap-x-3 gap-y-1">
                             <span class="w-1.5 h-1.5 bg-emerald-800 dark:bg-emerald-400 rounded-full transition-colors shrink-0"></span>
                             <span class="list-row-word font-japanese text-base font-semibold text-stone-800 dark:text-stone-200 tracking-wide transition-colors" lang="ja">${cleanWordFront}</span>
+                            ${revisitBadgeListHtml}
                             ${isGlobalScope ? `<span class="text-[10px] text-stone-500 dark:text-stone-300 bg-stone-100 dark:bg-stone-700/60 px-1.5 py-0.5 rounded-md shrink-0">${safeNotebook} · ${item.mastered ? '已掌握' : '复习中'}</span>` : ''}
                             ${tagsHtmlList ? `<div class="flex flex-wrap gap-1 min-w-0">${tagsHtmlList}</div>` : ''}
                         </div>
@@ -2224,6 +2383,9 @@ window.flipCard = function(element) {
     const flipped = inner.classList.toggle('is-flipped');
     const id = element.dataset.cardId;
     if (id) { if (flipped) flippedCardIds.add(id); else flippedCardIds.delete(id); }
+    if (flipped && id) {
+        touchCardLastViewed(id, element.dataset.sourceNotebook || activeNotebook);
+    }
     playPaperFlip();
 }
 
@@ -2534,15 +2696,86 @@ window.submitDeleteCardPermanently = function() {
 let soundEnabled = (safeStorageGet('sound_enabled', 'true') !== 'false');
 
 let _audioCtx = null;
+let _audioUnlocked = false;
+let _audioStateBound = false;
+
+function syncAudioSessionType() {
+    if (typeof navigator !== 'undefined' && 'audioSession' in navigator && navigator.audioSession) {
+        try {
+            // iOS 16.4+ 默认 'ambient' 会被侧边静音键完全静音；开启音效时切换为 'playback' 才能在静音模式下发声
+            navigator.audioSession.type = soundEnabled ? 'playback' : 'auto';
+        } catch (e) {
+            // 不支持修改 audioSession 时静默降级
+        }
+    }
+}
+
 function getAudioCtx() {
+    if (_audioCtx && _audioCtx.state === 'closed') {
+        _audioCtx = null;
+        _audioUnlocked = false;
+        _audioStateBound = false;
+    }
     if (!_audioCtx) {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
+        syncAudioSessionType();
         _audioCtx = new AC();
+        if (!_audioStateBound && typeof _audioCtx.addEventListener === 'function') {
+            _audioStateBound = true;
+            _audioCtx.addEventListener('statechange', () => {
+                if (!_audioCtx || _audioCtx.state !== 'running') {
+                    _audioUnlocked = false;
+                }
+            });
+        }
     }
-    // 浏览器要求用户手势后才能出声；标记已掌握本身就是一次点击，自动 resume 即可
-    if (_audioCtx.state === 'suspended') _audioCtx.resume();
     return _audioCtx;
+}
+
+// 移动端（尤其是 iOS Safari / 微信 WebView）必须在 touchend / click / keydown 同步手势内
+// 触发 1 帧静音 Buffer + resume() 才能真正解锁硬件音频管线；从后台切回（interrupted）亦同。
+function unlockAudioContext(ctxOverride = null) {
+    if (!soundEnabled) return null;
+    syncAudioSessionType();
+    const ctx = ctxOverride || getAudioCtx();
+    if (!ctx) return null;
+    if (ctx.state === 'running' && _audioUnlocked) return ctx;
+
+    try {
+        // 播放 1 sample 静音 buffer，必须在用户手势同步栈内调用
+        const buf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+        if (ctx.state === 'running') _audioUnlocked = true;
+    } catch (e) {
+        // 忽略尚未解锁前的异常
+    }
+
+    if (ctx.state !== 'running' && typeof ctx.resume === 'function') {
+        ctx.resume().then(() => {
+            if (ctx.state === 'running') _audioUnlocked = true;
+        }).catch(() => {});
+    }
+    return ctx;
+}
+
+// 移动浏览器恢复 AudioContext 是异步的；先在手势栈内同步解锁，再等它进入 running 后排音。
+function resumeAudioThen(ctx, callback) {
+    if (ctx.state === 'running') {
+        _audioUnlocked = true;
+        callback();
+        return;
+    }
+    unlockAudioContext(ctx);
+    ctx.resume().then(() => {
+        if (soundEnabled && ctx.state === 'running') {
+            _audioUnlocked = true;
+            callback();
+        }
+    }).catch(() => {});
 }
 
 // 圆润清脆的「铜磬/引磬」金属声：全高频非整数泛音 + 温和失谐拍频 + 柔和起音 + 短促余韵
@@ -2550,6 +2783,7 @@ function playCrispClick() {
     if (!soundEnabled) return;
     const ctx = getAudioCtx();
     if (!ctx) return;
+    if (ctx.state !== 'running') { resumeAudioThen(ctx, playCrispClick); return; }
     const now = ctx.currentTime;
 
     const master = ctx.createGain();
@@ -2619,6 +2853,7 @@ function playPaperFlip() {
     if (!soundEnabled) return;
     const ctx = getAudioCtx();
     if (!ctx) return;
+    if (ctx.state !== 'running') { resumeAudioThen(ctx, playPaperFlip); return; }
     const now = ctx.currentTime;
 
     const noiseSize = Math.floor(ctx.sampleRate * 0.12);
@@ -2643,6 +2878,7 @@ function playPaperFlip() {
 
     noise.connect(filter).connect(gain).connect(ctx.destination);
     noise.start(now);
+    noise.stop(now + 0.12);
 }
 
 // 🪵 物理拟真：沉闷原木敲击声（低频正弦波快速降调）
@@ -2650,6 +2886,7 @@ function playSoftThud() {
     if (!soundEnabled) return;
     const ctx = getAudioCtx();
     if (!ctx) return;
+    if (ctx.state !== 'running') { resumeAudioThen(ctx, playSoftThud); return; }
     const now = ctx.currentTime;
 
     // A little midrange resonance keeps the thud audible on small speakers.
@@ -2686,13 +2923,18 @@ function playSoftThud() {
     osc.start(now);
     osc.stop(now + 0.12);
     noise.start(now);
+    noise.stop(now + 0.04);
 }
 
 window.toggleSoundEnabled = function() {
     soundEnabled = !soundEnabled;
     localStorage.setItem('sound_enabled', soundEnabled ? 'true' : 'false');
+    syncAudioSessionType();
     updateSoundIcon();
-    if (soundEnabled) playCrispClick(); // 打开时预览一声
+    if (soundEnabled) {
+        unlockAudioContext();
+        playCrispClick(); // 打开时预览一声
+    }
 };
 
 function updateSoundIcon() {
@@ -2743,7 +2985,11 @@ window.toggleCardMastered = function(event, cardId, notebookName = activeNoteboo
     // 触发两次定时器把卡片「掌握↔未掌握」来回翻，净效果丢失且声音/浮层重复。
     card.mastered = !card.mastered;
     if (layoutMode === "focus" && cardFilter === "review" && card.mastered) focusIndex = Math.min(focusIndex, Math.max(0, document.querySelectorAll('#cards-grid > .perspective').length - 2));
-    if (card.mastered) card.masteredAt = Date.now(); // 记录掌握时间，用于已掌握视图按时间倒序
+    if (card.mastered) {
+        card.masteredAt = Date.now(); // 记录掌握时间，用于已掌握视图按时间倒序
+    } else {
+        removeRevisitCard(cardId);
+    }
     saveData();
 
     // 仅当卡片即将「离开当前视图」时才播离场动画：
@@ -2769,7 +3015,44 @@ window.toggleCardMastered = function(event, cardId, notebookName = activeNoteboo
     }
 }
 
-window.openAiSettingsModal = function() {
+window.switchSettingsTab = function(tab) {
+    const reviewPane = document.getElementById('settings-pane-review');
+    const aiPane = document.getElementById('settings-pane-ai');
+    const reviewTab = document.getElementById('settings-tab-review');
+    const aiTab = document.getElementById('settings-tab-ai');
+    if (!reviewPane || !aiPane || !reviewTab || !aiTab) return;
+
+    const activeCls = ['bg-white', 'dark:bg-stone-700', 'text-emerald-800', 'dark:text-emerald-400', 'shadow-sm'];
+    const inactiveCls = ['text-stone-500', 'dark:text-stone-400'];
+
+    const showReview = (tab !== 'ai');
+    reviewPane.classList.toggle('hidden', !showReview);
+    reviewPane.classList.toggle('flex', showReview);
+    aiPane.classList.toggle('hidden', showReview);
+    aiPane.classList.toggle('flex', !showReview);
+
+    reviewTab.classList.remove(...activeCls, ...inactiveCls);
+    aiTab.classList.remove(...activeCls, ...inactiveCls);
+    reviewTab.classList.add(...(showReview ? activeCls : inactiveCls));
+    aiTab.classList.add(...(showReview ? inactiveCls : activeCls));
+}
+
+window.updateRevisitCountDisplay = function(value) {
+    const el = document.getElementById('revisit-count-value');
+    if (el) el.textContent = `${value} 词`;
+}
+
+window.updateRevisitCountControlState = function() {
+    const toggle = document.getElementById('revisit-enabled-toggle');
+    const row = document.getElementById('revisit-count-row');
+    const slider = document.getElementById('revisit-count-slider');
+    if (!toggle || !row || !slider) return;
+    const enabled = !!toggle.checked;
+    slider.disabled = !enabled;
+    row.classList.toggle('opacity-45', !enabled);
+}
+
+window.openAiSettingsModal = function(initialTab = 'review') {
     const modal = document.getElementById('ai-settings-modal');
     const provider = localStorage.getItem('ai_provider') || 'gemini';
     const geminiKey = localStorage.getItem('gemini_api_key') || '';
@@ -2785,6 +3068,21 @@ window.openAiSettingsModal = function() {
             break;
         }
     }
+
+    const shuffleToggles = document.getElementsByName('shuffle-mode-toggle');
+    for (let t of shuffleToggles) {
+        t.checked = (t.value === reviewSettings.shuffleMode);
+    }
+    const revisitToggle = document.getElementById('revisit-enabled-toggle');
+    const revisitSlider = document.getElementById('revisit-count-slider');
+    if (revisitToggle) revisitToggle.checked = reviewSettings.revisitEnabled;
+    if (revisitSlider) {
+        revisitSlider.value = String(reviewSettings.revisitCount);
+        updateRevisitCountDisplay(reviewSettings.revisitCount);
+    }
+    updateRevisitCountControlState();
+
+    switchSettingsTab(initialTab);
     modal.classList.remove('hidden');
 }
 
@@ -2805,12 +3103,38 @@ window.saveAiSettings = function() {
         }
     }
 
+    let selectedShuffleMode = 'smart';
+    const shuffleToggles = document.getElementsByName('shuffle-mode-toggle');
+    for (let t of shuffleToggles) {
+        if (t.checked) {
+            selectedShuffleMode = t.value;
+            break;
+        }
+    }
+    const revisitToggle = document.getElementById('revisit-enabled-toggle');
+    const revisitSlider = document.getElementById('revisit-count-slider');
+    const nextReviewSettings = normalizeReviewSettings({
+        shuffleMode: selectedShuffleMode,
+        revisitEnabled: revisitToggle ? revisitToggle.checked : true,
+        revisitCount: revisitSlider ? Number(revisitSlider.value) : 3
+    });
+    const revisitChanged =
+        nextReviewSettings.revisitEnabled !== reviewSettings.revisitEnabled ||
+        nextReviewSettings.revisitCount !== reviewSettings.revisitCount;
+
     localStorage.setItem('ai_provider', selectedProvider);
     localStorage.setItem('gemini_api_key', geminiKey);
     localStorage.setItem('deepseek_api_key', deepseekKey);
+    saveReviewSettings(nextReviewSettings);
 
     closeAiSettingsModal();
-    showToast(`⚙️ AI服务商配置成功！当前激活：${selectedProvider === 'gemini' ? 'Google Gemini' : 'DeepSeek API'}`);
+    if (revisitChanged) {
+        refreshRevisitSelection(activeNotebook);
+        renderCards();
+    }
+    const shuffleLabel = reviewSettings.shuffleMode === 'smart' ? '智能随机' : '纯随机';
+    const providerLabel = selectedProvider === 'gemini' ? 'Google Gemini' : 'DeepSeek API';
+    showToast(`⚙️ 设置已保存（排序：${shuffleLabel} · AI：${providerLabel}）`);
 }
 
 let currentBatchImageBase64 = null;
@@ -3061,7 +3385,7 @@ window.submitBatchImport = async function() {
     const activeProvider = localStorage.getItem('ai_provider') || 'gemini';
 
     if (currentBatchImageBase64 && activeProvider !== 'gemini') {
-        showToast("⚠️ 笔记的手写照片识别目前仅支持 Google Gemini！请先在右上角【⚙️ AI设置】中切换服务商。");
+        showToast("⚠️ 笔记的手写照片识别目前仅支持 Google Gemini！请先在右上角【⚙️ 设置 → AI 连接】中切换服务商。");
         return;
     }
 
@@ -3070,8 +3394,8 @@ window.submitBatchImport = async function() {
     const currentToken = activeProvider === 'gemini' ? geminiKey : deepseekKey;
 
     if (!currentToken) {
-        showToast(`⚠️ 请先点击右上角“⚙️ AI设置”配置您的密钥！`);
-        openAiSettingsModal();
+        showToast(`⚠️ 请先点击右上角“⚙️ 设置 → AI 连接”配置您的密钥！`);
+        openAiSettingsModal('ai');
         closeBatchImportModal();
         return;
     }
@@ -3329,8 +3653,8 @@ window.autoLookupWord = async function(isEdit = false) {
     const currentToken = activeProvider === 'gemini' ? geminiKey : deepseekKey;
 
     if (!currentToken) {
-        showToast(`⚠️ 请先点击右上角“⚙️ AI设置”配置您的 ${activeProvider === 'gemini' ? 'Gemini' : 'DeepSeek'} 密钥！`);
-        openAiSettingsModal();
+        showToast(`⚠️ 请先点击右上角“⚙️ 设置 → AI 连接”配置您的 ${activeProvider === 'gemini' ? 'Gemini' : 'DeepSeek'} 密钥！`);
+        openAiSettingsModal('ai');
         return;
     }
 
@@ -3631,6 +3955,7 @@ window.restorePreCloudBackup = function() {
             saveTagOrder();
         }
         saveData();
+        refreshRevisitSelection(activeNotebook);
         renderNotebookMenu();
         renderGlobalTags();
         renderCards();
@@ -3851,6 +4176,7 @@ window.syncFromCloud = async function() {
                 saveTagOrder();
             }
             saveData();
+            refreshRevisitSelection(activeNotebook);
             renderNotebookMenu();
             renderGlobalTags();
             renderCards();
@@ -4439,7 +4765,13 @@ updateBackToTopButton();
 if (shuffleFab) {
     shuffleFab.addEventListener('click', () => {
         const { filteredList } = getDisplayedCards();
-        if (filteredList.length <= 1) {
+        const canRevisitRefresh = cardFilter === "review"
+            && reviewSettings.revisitEnabled
+            && activeTagFilters.length === 0
+            && getSearchTerms(document.getElementById('search-input').value).length === 0
+            && (notebooks[activeNotebook] || []).length > 1
+            && (notebooks[activeNotebook] || []).some(c => c && c.mastered);
+        if (filteredList.length <= 1 && !canRevisitRefresh) {
             showToast("当前显示的词不足两个，无法打乱顺序。");
             return;
         }
@@ -4554,24 +4886,21 @@ if (document.fonts && document.fonts.ready) {
 updateSoundIcon();
 
 // ==========================================
-// 🎵 Web Audio 静默预热机制 (消除首次发声延迟)
+// 🎵 Web Audio 移动端手势解锁与后台恢复机制
 // ==========================================
-function prewarmAudio() {
-    // 如果开了音效开关，就在用户的首次任意交互时，静默把底层硬件资源申请好
-    if (soundEnabled) {
-        const ctx = getAudioCtx();
-        // 播放一个极短且无声的假信号，强制音频管道彻底打通
-        if (ctx && ctx.state === 'running') {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            gain.gain.value = 0;
-            osc.connect(gain).connect(ctx.destination);
-            osc.start(ctx.currentTime);
-            osc.stop(ctx.currentTime + 0.01);
-        }
-    }
+function handleAudioUnlockGesture() {
+    if (!soundEnabled) return;
+    if (_audioCtx && _audioCtx.state === 'running' && _audioUnlocked) return;
+    unlockAudioContext();
 }
-// 绑定只需触发一次的全局交互事件
-document.addEventListener('pointerdown', prewarmAudio, { once: true, passive: true });
-document.addEventListener('keydown', prewarmAudio, { once: true, passive: true });
+// iOS Safari / 手机浏览器不认 pointerdown，必须在 touchend / click / keydown 捕获阶段解锁，
+// 且不能只监听一次（从后台返回时状态会变为 interrupted，需要再次解锁）。
+document.addEventListener('touchend', handleAudioUnlockGesture, { capture: true, passive: true });
+document.addEventListener('click', handleAudioUnlockGesture, { capture: true, passive: true });
+document.addEventListener('keydown', handleAudioUnlockGesture, { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && _audioCtx && _audioCtx.state !== 'running') {
+        _audioUnlocked = false;
+    }
+});
 

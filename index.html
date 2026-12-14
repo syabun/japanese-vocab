@@ -92,10 +92,10 @@
                     <svg id="sound-icon-off" class="w-5 h-5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 14l4-4m0 4l-4-4"></path></svg>
                 </button>
 
-                <!-- ⚙️ AI设置 按钮 -->
-                <button onclick="openAiSettingsModal()" class="px-2.5 py-1.5 sm:px-3 bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-300 dark:bg-stone-800/80 dark:border-stone-700/80 dark:text-stone-400 dark:hover:bg-stone-700 dark:hover:text-stone-200 rounded-full text-xs font-semibold flex items-center gap-1.5 transition active:scale-95 shadow-sm whitespace-nowrap" title="安全存储并一键切换 AI 服务商 (Gemini / DeepSeek)">
+                <!-- ⚙️ 设置 按钮 -->
+                <button onclick="openAiSettingsModal()" class="px-2.5 py-1.5 sm:px-3 bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-300 dark:bg-stone-800/80 dark:border-stone-700/80 dark:text-stone-400 dark:hover:bg-stone-700 dark:hover:text-stone-200 rounded-full text-xs font-semibold flex items-center gap-1.5 transition active:scale-95 shadow-sm whitespace-nowrap" title="复习、排序与 AI 连接设置">
                     <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
-                    <span class="hidden sm:inline">AI设置</span>
+                    <span class="hidden sm:inline">设置</span>
                 </button>
                 <!-- ☁️ 云同步按钮 -->
                 <button onclick="openCloudSyncModal()" class="px-2.5 py-1.5 sm:px-3.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 dark:bg-stone-800/80 dark:border-stone-700/80 dark:text-blue-400/70 dark:hover:bg-blue-900/20 dark:hover:border-blue-800/50 dark:hover:text-blue-400 rounded-full text-xs font-semibold flex items-center gap-1.5 transition active:scale-95 shadow-sm whitespace-nowrap" title="使用 GitHub Gist 跨设备同步数据">
@@ -351,47 +351,105 @@
 
     </main>
 
-    <!-- ⚙️ AI 密钥配置与服务商切换 模态弹出框 -->
+    <!-- ⚙️ 设置模态弹出框（复习与排序 / AI 连接 双栏切换） -->
     <div id="ai-settings-modal" class="fixed inset-0 bg-black/60 flex items-center justify-center hidden z-50 p-4 backdrop-blur-sm transition-all duration-300">
-        <div class="bg-white dark:bg-stone-800 rounded-2xl border border-stone-200/80 dark:border-stone-700 p-6 w-full max-w-md shadow-2xl transition-all duration-200">
-            <h3 class="text-base font-bold text-stone-800 dark:text-stone-200 mb-4 flex items-center">
+        <div class="bg-white dark:bg-stone-800 rounded-2xl border border-stone-200/80 dark:border-stone-700 p-6 w-full max-w-md shadow-2xl transition-all duration-200 flex flex-col max-h-[90vh]">
+            <h3 class="text-base font-bold text-stone-800 dark:text-stone-200 mb-3 flex items-center shrink-0">
                 <span class="w-1.5 h-4 bg-emerald-800 dark:bg-emerald-500 rounded-full mr-2"></span>
-                AI 智能连接设置
+                设置
             </h3>
-            <p class="text-xs text-stone-500 dark:text-stone-400 mb-5 leading-relaxed">
-                API 密钥保存在当前浏览器的 localStorage 中，不会包含在单词本的 GitHub Gist 同步备份里。使用 AI 查词或批量导入时，所选服务商（Gemini 或 DeepSeek）会收到对应密钥和请求内容以处理请求。清除本浏览器的网站数据后，需要重新填写密钥。
-            </p>
-            
-            <!-- 二选一服务商切换开关 -->
-            <div class="mb-5">
-                <label class="block text-xs font-bold text-stone-400 dark:text-stone-500 uppercase tracking-wider mb-2">当前激活的服务商</label>
-                <div class="grid grid-cols-2 gap-2 bg-stone-100 dark:bg-stone-900/50 p-1 rounded-xl border border-stone-200/50 dark:border-stone-700">
-                    <label class="flex items-center justify-center py-2.5 rounded-lg cursor-pointer text-xs font-bold select-none border border-transparent transition has-[:checked]:bg-white dark:has-[:checked]:bg-stone-700 has-[:checked]:text-emerald-800 dark:has-[:checked]:text-emerald-400 has-[:checked]:shadow-sm text-stone-500 dark:text-stone-400">
-                        <input type="radio" name="ai-provider-toggle" value="gemini" class="hidden" checked>
-                        <span>Google Gemini</span>
-                    </label>
-                    <label class="flex items-center justify-center py-2.5 rounded-lg cursor-pointer text-xs font-bold select-none border border-transparent transition has-[:checked]:bg-white dark:has-[:checked]:bg-stone-700 has-[:checked]:text-emerald-800 dark:has-[:checked]:text-emerald-400 has-[:checked]:shadow-sm text-stone-500 dark:text-stone-400">
-                        <input type="radio" name="ai-provider-toggle" value="deepseek" class="hidden">
-                        <span>DeepSeek API</span>
-                    </label>
+
+            <!-- 栏位切换 Tab -->
+            <div class="flex space-x-1 mb-5 bg-stone-100 dark:bg-stone-900 rounded-xl p-1 shrink-0">
+                <button type="button" id="settings-tab-review" onclick="switchSettingsTab('review')" class="flex-1 px-3 py-2 rounded-lg text-xs font-bold transition">复习与排序</button>
+                <button type="button" id="settings-tab-ai" onclick="switchSettingsTab('ai')" class="flex-1 px-3 py-2 rounded-lg text-xs font-bold transition">AI 连接</button>
+            </div>
+
+            <!-- 栏位一：复习与排序 -->
+            <div id="settings-pane-review" class="flex flex-col space-y-5 mb-6 overflow-y-auto">
+                <!-- 刷新顺序模式 -->
+                <div>
+                    <label class="block text-xs font-bold text-stone-400 dark:text-stone-500 uppercase tracking-wider mb-2">刷新顺序模式</label>
+                    <div class="grid grid-cols-2 gap-2 bg-stone-100 dark:bg-stone-900/50 p-1 rounded-xl border border-stone-200/50 dark:border-stone-700">
+                        <label class="flex items-center justify-center py-2.5 rounded-lg cursor-pointer text-xs font-bold select-none border border-transparent transition has-[:checked]:bg-white dark:has-[:checked]:bg-stone-700 has-[:checked]:text-emerald-800 dark:has-[:checked]:text-emerald-400 has-[:checked]:shadow-sm text-stone-500 dark:text-stone-400">
+                            <input type="radio" name="shuffle-mode-toggle" value="smart" class="hidden" checked>
+                            <span>智能随机</span>
+                        </label>
+                        <label class="flex items-center justify-center py-2.5 rounded-lg cursor-pointer text-xs font-bold select-none border border-transparent transition has-[:checked]:bg-white dark:has-[:checked]:bg-stone-700 has-[:checked]:text-emerald-800 dark:has-[:checked]:text-emerald-400 has-[:checked]:shadow-sm text-stone-500 dark:text-stone-400">
+                            <input type="radio" name="shuffle-mode-toggle" value="random" class="hidden">
+                            <span>纯随机</span>
+                        </label>
+                    </div>
+                    <p class="text-[11px] text-stone-500 dark:text-stone-400 mt-2 leading-relaxed">
+                        智能随机：久未查看或未看过的单词更容易排到前排，同时保留随机新鲜感；纯随机：完全等概率洗牌。
+                    </p>
+                </div>
+
+                <!-- 复习中混入已掌握旧词 -->
+                <div class="bg-stone-50 dark:bg-stone-900/50 border border-stone-200/70 dark:border-stone-700 rounded-xl p-4 space-y-4">
+                    <div class="flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <label for="revisit-enabled-toggle" class="block text-xs font-bold text-stone-700 dark:text-stone-200 cursor-pointer">复习中混入已掌握旧词</label>
+                            <p class="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5 leading-relaxed">在「复习中」视图按设定数量穿插最久未看的已掌握单词</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                            <input type="checkbox" id="revisit-enabled-toggle" class="sr-only peer" checked onchange="updateRevisitCountControlState()">
+                            <span class="w-10 h-5 bg-stone-300 dark:bg-stone-700 rounded-full peer peer-checked:bg-emerald-700 dark:peer-checked:bg-emerald-500 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:after:translate-x-5 shadow-inner"></span>
+                        </label>
+                    </div>
+
+                    <div id="revisit-count-row" class="pt-3 border-t border-stone-200/60 dark:border-stone-700/60 transition-opacity duration-200">
+                        <div class="flex items-center justify-between mb-2">
+                            <label for="revisit-count-slider" class="text-xs font-semibold text-stone-600 dark:text-stone-300">每次混入数量</label>
+                            <span id="revisit-count-value" class="text-xs font-mono font-bold text-emerald-800 dark:text-emerald-400 bg-emerald-800/[0.1] dark:bg-emerald-400/[0.12] px-2 py-0.5 rounded-md">3 词</span>
+                        </div>
+                        <input type="range" id="revisit-count-slider" min="1" max="10" step="1" value="3" oninput="updateRevisitCountDisplay(this.value)" class="w-full h-1.5 bg-stone-200 dark:bg-stone-700 rounded-lg appearance-none cursor-pointer accent-emerald-800 dark:accent-emerald-600 disabled:cursor-not-allowed">
+                        <div class="flex justify-between text-[10px] text-stone-400 dark:text-stone-500 mt-1 font-mono">
+                            <span>1</span>
+                            <span>5</span>
+                            <span>10</span>
+                        </div>
+                    </div>
                 </div>
             </div>
 
-            <!-- Gemini Key 输入区 -->
-            <div class="space-y-1.5 mb-4">
-                <label class="block text-xs font-bold text-stone-600 dark:text-stone-400">Gemini API Key</label>
-                <input type="password" id="gemini-key-input" placeholder="输入 AIzaSy 开头的Google Ai Studio密钥..." class="w-full px-3 py-2.5 bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700/20 dark:focus:ring-emerald-700/30 focus:border-emerald-700 dark:focus:border-emerald-700 text-stone-800 dark:text-stone-200">
+            <!-- 栏位二：AI 连接（原有内容完整保留） -->
+            <div id="settings-pane-ai" class="hidden flex-col mb-6 overflow-y-auto">
+                <p class="text-xs text-stone-500 dark:text-stone-400 mb-5 leading-relaxed">
+                    API 密钥保存在当前浏览器的 localStorage 中，不会包含在单词本的 GitHub Gist 同步备份里。使用 AI 查词或批量导入时，所选服务商（Gemini 或 DeepSeek）会收到对应密钥和请求内容以处理请求。清除本浏览器的网站数据后，需要重新填写密钥。
+                </p>
+                
+                <!-- 二选一服务商切换开关 -->
+                <div class="mb-5">
+                    <label class="block text-xs font-bold text-stone-400 dark:text-stone-500 uppercase tracking-wider mb-2">当前激活的服务商</label>
+                    <div class="grid grid-cols-2 gap-2 bg-stone-100 dark:bg-stone-900/50 p-1 rounded-xl border border-stone-200/50 dark:border-stone-700">
+                        <label class="flex items-center justify-center py-2.5 rounded-lg cursor-pointer text-xs font-bold select-none border border-transparent transition has-[:checked]:bg-white dark:has-[:checked]:bg-stone-700 has-[:checked]:text-emerald-800 dark:has-[:checked]:text-emerald-400 has-[:checked]:shadow-sm text-stone-500 dark:text-stone-400">
+                            <input type="radio" name="ai-provider-toggle" value="gemini" class="hidden" checked>
+                            <span>Google Gemini</span>
+                        </label>
+                        <label class="flex items-center justify-center py-2.5 rounded-lg cursor-pointer text-xs font-bold select-none border border-transparent transition has-[:checked]:bg-white dark:has-[:checked]:bg-stone-700 has-[:checked]:text-emerald-800 dark:has-[:checked]:text-emerald-400 has-[:checked]:shadow-sm text-stone-500 dark:text-stone-400">
+                            <input type="radio" name="ai-provider-toggle" value="deepseek" class="hidden">
+                            <span>DeepSeek API</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Gemini Key 输入区 -->
+                <div class="space-y-1.5 mb-4">
+                    <label class="block text-xs font-bold text-stone-600 dark:text-stone-400">Gemini API Key</label>
+                    <input type="password" id="gemini-key-input" placeholder="输入 AIzaSy 开头的Google Ai Studio密钥..." class="w-full px-3 py-2.5 bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700/20 dark:focus:ring-emerald-700/30 focus:border-emerald-700 dark:focus:border-emerald-700 text-stone-800 dark:text-stone-200">
+                </div>
+
+                <!-- DeepSeek Key 输入区 -->
+                <div class="space-y-1.5">
+                    <label class="block text-xs font-bold text-stone-600 dark:text-stone-400">DeepSeek API Key</label>
+                    <input type="password" id="deepseek-key-input" placeholder="输入 sk- 开头的DeepSeek密钥..." class="w-full px-3 py-2.5 bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700/20 dark:focus:ring-emerald-700/30 focus:border-emerald-700 dark:focus:border-emerald-700 text-stone-800 dark:text-stone-200">
+                </div>
             </div>
 
-            <!-- DeepSeek Key 输入区 -->
-            <div class="space-y-1.5 mb-6">
-                <label class="block text-xs font-bold text-stone-600 dark:text-stone-400">DeepSeek API Key</label>
-                <input type="password" id="deepseek-key-input" placeholder="输入 sk- 开头的DeepSeek密钥..." class="w-full px-3 py-2.5 bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700/20 dark:focus:ring-emerald-700/30 focus:border-emerald-700 dark:focus:border-emerald-700 text-stone-800 dark:text-stone-200">
-            </div>
-
-            <div class="flex justify-end space-x-2.5">
-                <button onclick="closeAiSettingsModal()" class="px-4 py-2 border border-stone-200 dark:border-stone-600 rounded-xl text-xs text-stone-500 dark:text-stone-400 hover:bg-stone-50 dark:hover:bg-stone-700 transition">取消</button>
-                <button onclick="saveAiSettings()" class="px-5 py-2 bg-stone-900 dark:bg-stone-200 hover:bg-stone-800 dark:hover:bg-white text-white dark:text-stone-900 rounded-xl text-xs font-bold transition shadow-sm">保存设置</button>
+            <div class="flex justify-end space-x-2.5 shrink-0">
+                <button type="button" onclick="closeAiSettingsModal()" class="px-4 py-2 border border-stone-200 dark:border-stone-600 rounded-xl text-xs text-stone-500 dark:text-stone-400 hover:bg-stone-50 dark:hover:bg-stone-700 transition">取消</button>
+                <button type="button" onclick="saveAiSettings()" class="px-5 py-2 bg-stone-900 dark:bg-stone-200 hover:bg-stone-800 dark:hover:bg-white text-white dark:text-stone-900 rounded-xl text-xs font-bold transition shadow-sm">保存设置</button>
             </div>
         </div>
     </div>
